@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Port Scanner Project — Résumé</title>
+<style>
+  body {
+    font-family: -apple-system, Segoe UI, Roboto, Arial, sans-serif;
+    background: #0f1115;
+    color: #e6e6e6;
+    line-height: 1.6;
+    max-width: 900px;
+    margin: 40px auto;
+    padding: 0 24px;
+  }
+  h1 {
+    color: #7fd1ff;
+    border-bottom: 2px solid #2a2f3a;
+    padding-bottom: 10px;
+  }
+  h2 {
+    color: #a3e635;
+    margin-top: 40px;
+    border-left: 4px solid #a3e635;
+    padding-left: 10px;
+  }
+  h3 {
+    color: #f0abfc;
+    margin-top: 24px;
+  }
+  code, pre {
+    background: #1a1d24;
+    color: #ffd166;
+    padding: 3px 8px;
+    border-radius: 6px;
+    font-family: "Fira Code", monospace;
+    font-size: 0.95em;
+  }
+  pre {
+    display: block;
+    padding: 12px 16px;
+    overflow-x: auto;
+    border: 1px solid #2a2f3a;
+  }
+  .box {
+    background: #161922;
+    border: 1px solid #2a2f3a;
+    border-radius: 10px;
+    padding: 18px 22px;
+    margin: 16px 0;
+  }
+  .warn {
+    border-left: 4px solid #f87171;
+    background: #201417;
+  }
+  ul {
+    padding-left: 22px;
+  }
+  li {
+    margin-bottom: 6px;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 14px 0;
+  }
+  th, td {
+    border: 1px solid #2a2f3a;
+    padding: 8px 12px;
+    text-align: left;
+  }
+  th {
+    background: #1a1d24;
+    color: #7fd1ff;
+  }
+  .tag {
+    display: inline-block;
+    background: #2a2f3a;
+    color: #7fd1ff;
+    border-radius: 6px;
+    padding: 2px 10px;
+    font-size: 0.85em;
+    margin-right: 6px;
+  }
+</style>
+</head>
+<body>
+
+<h1>🔍 Port Scanner Project — Résumé Théorique</h1>
+<p>This is a summary of the security tool project: a port scanner that identifies open ports and running services on a target IP, built in two versions (Connect Scan and SYN Scan).</p>
+
+<h2>1. Core Networking Concepts</h2>
+<div class="box">
+<h3>The TCP 3-Way Handshake</h3>
+<p>Every TCP connection begins with an exchange of three packets:</p>
+<pre>Client → SYN         → Server
+Client ← SYN-ACK      ← Server   (port open)
+Client → ACK          → Server</pre>
+<ul>
+  <li><b>Open port:</b> Server replies with SYN-ACK</li>
+  <li><b>Closed port:</b> Server replies with RST (reset)</li>
+  <li><b>Filtered port:</b> No reply at all (firewall silently drops it)</li>
+</ul>
+</div>
+
+<h3>Sockets — the Basics</h3>
+<div class="box">
+<p>A socket is the programming "handle" your program uses to talk to the network — like a phone used to dial a specific IP + port combination. Defined by:</p>
+<ul>
+  <li><span class="tag">Address family</span> AF_INET (IPv4) or AF_INET6 (IPv6)</li>
+  <li><span class="tag">Socket type</span> SOCK_STREAM (TCP) or SOCK_DGRAM (UDP)</li>
+</ul>
+<p>Important rule: <b>a socket can only attempt one connection.</b> Once used (success or failure), it must be closed and a new one created for the next attempt.</p>
+</div>
+
+<h2>2. Two Scanning Approaches</h2>
+<table>
+<tr><th>Approach</th><th>Library</th><th>How it works</th><th>Trade-offs</th></tr>
+<tr>
+  <td><b>Connect Scan</b></td>
+  <td>socket</td>
+  <td>The OS automatically completes the full 3-way handshake for you. You just get told: success, refused, or timeout.</td>
+  <td>Simple, reliable — but noisier (a full connection is logged by the target)</td>
+</tr>
+<tr>
+  <td><b>SYN Scan (Stealth)</b></td>
+  <td>Scapy</td>
+  <td>You manually craft the SYN packet, send it, and read the raw reply yourself. Never send the final ACK.</td>
+  <td>Faster, less detectable — but needs root privileges and more setup</td>
+</tr>
+</table>
+
+<h2>3. Project Phases (What Was Built)</h2>
+
+<div class="box">
+<h3>Phase 1 — Single Port Check (socket)</h3>
+<ul>
+  <li>Create a socket (AF_INET + SOCK_STREAM)</li>
+  <li>Set a timeout (so a filtered port doesn't hang forever)</li>
+  <li>Attempt <code>connect_ex()</code> — returns 0 (open) or an error code (closed/timeout), no exception needed</li>
+  <li>Identify likely service name via <code>getservbyport()</code>, fallback to "Unknown Service"</li>
+  <li>Close the socket</li>
+</ul>
+</div>
+
+<div class="box">
+<h3>Phase 2 — Speed via Threading</h3>
+<p>Scanning 65,535 ports sequentially (1s timeout each) could take up to ~18 hours worst case. Since each check is <b>I/O-bound</b> (mostly waiting on the network, not real CPU work), threads are the right tool: while one thread waits, others can run in parallel.</p>
+<ul>
+  <li><code>ThreadPoolExecutor</code> — manages a fixed pool of workers (e.g. 100) checking ports simultaneously</li>
+  <li><code>functools.partial</code> — "pre-fills" the fixed <code>ip</code> argument, so the per-port function only needs the port number when handed to the thread pool</li>
+</ul>
+</div>
+
+<div class="box">
+<h3>Phase 3 — Making It a Real Tool</h3>
+<ul>
+  <li><code>argparse</code> — reads the target IP, an optional port range, and a <code>--syn</code> flag from the command line instead of hardcoding values</li>
+  <li><code>if __name__ == "__main__":</code> — ensures scanning code only runs when the file is executed directly, not when imported as a module</li>
+  <li>Splitting logic (<code>socket1.py</code>, <code>scapy1.py</code>) from the interface (<code>main.py</code>) — a common software design pattern separating the "engine" from the "controls"</li>
+</ul>
+</div>
+
+<div class="box">
+<h3>Phase 4 — SYN Scan (Scapy)</h3>
+<ul>
+  <li>Manually build a packet: IP layer (destination address) stacked with a TCP layer (destination port + SYN flag)</li>
+  <li><code>sr1()</code> — sends the packet and waits for exactly one reply; returns <code>None</code> if nothing comes back within the timeout</li>
+  <li>Read TCP flags on the response: <code>0x12</code> (SYN-ACK) = open, <code>0x14</code> (RST-ACK) = closed, no reply = filtered</li>
+  <li>Critical rule: never send the final ACK after detecting an open port — instead send an RST to cleanly abandon the half-open connection (keeps the scan stealthy)</li>
+  <li>Requires root privileges, since crafting raw packets bypasses the normal OS network stack (raw sockets)</li>
+</ul>
+</div>
+
+<h2>4. Required Packages & Setup Commands</h2>
+
+<div class="box">
+<h3>Python (built-in — no install needed)</h3>
+<ul>
+  <li><code>socket</code> — standard library</li>
+  <li><code>concurrent.futures</code> — standard library</li>
+  <li><code>functools</code> — standard library</li>
+  <li><code>argparse</code> — standard library</li>
+</ul>
+</div>
+
+<div class="box">
+<h3>Scapy (needs installation)</h3>
+<pre># Using pip
+pip install scapy
+
+# Or, if using a virtual environment (recommended)
+python3 -m venv env
+source env/bin/activate
+pip install scapy</pre>
+</div>
+
+<div class="box warn">
+<h3>⚠️ Root privileges required for the SYN scanner</h3>
+<p>Raw packet crafting needs elevated permissions on Linux. Run the SYN scan version with <code>sudo</code>:</p>
+<pre>sudo python3 main.py &lt;target_ip&gt; --syn</pre>
+<p>Connect scan (socket version) does <b>not</b> require root:</p>
+<pre>python3 main.py &lt;target_ip&gt;</pre>
+</div>
+
+<h2>5. Ethical / Legal Note</h2>
+<div class="box warn">
+<p>Only scan systems you own or have explicit written permission to test. Scanning networks or devices without authorization can be illegal depending on jurisdiction, even if the tool itself is educational.</p>
+</div>
+
+</body>
+</html>
